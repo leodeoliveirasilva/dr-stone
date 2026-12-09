@@ -1,5 +1,5 @@
 import type { SearchRunResult, SearchResultItem } from "@dr-stone/database";
-import type { Page } from "playwright";
+import type { Browser, Page } from "playwright";
 
 import { FetchError } from "../../errors.js";
 import { normalizeAvailability, normalizeCurrency, normalizePrice } from "../../normalizers.js";
@@ -58,7 +58,10 @@ export class AmazonSource implements SearchSource {
   }
 
   async search(searchTerm: string): Promise<SearchRunResult> {
-    const browser = await this.browser.get();
+    return this.browser.use((browser) => this.searchWithBrowser(browser, searchTerm));
+  }
+
+  private async searchWithBrowser(browser: Browser, searchTerm: string): Promise<SearchRunResult> {
     const context = await createStealthBrowserContext(browser, this.settings);
     const searchUrl = this.buildSearchUrl(searchTerm);
     let page: Page | null = null;

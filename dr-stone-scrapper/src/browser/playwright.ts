@@ -2,8 +2,15 @@ import type { Browser, BrowserContext, LaunchOptions } from "playwright";
 
 import type { ScrapperSettings } from "../types.js";
 
+const BROWSER_CLOSE_TIMEOUT_MS = 10_000;
+
 export interface BrowserSingleton {
   get(): Promise<Browser>;
+  /**
+   * Runs `fn` with a launched browser and closes the browser once no other
+   * caller is using it, so Chromium does not stay resident between rounds.
+   */
+  use<T>(fn: (browser: Browser) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -17,8 +24,9 @@ export function createBrowserSingleton(
 ): BrowserSingleton {
   let browser: Browser | null = null;
   let pending: Promise<Browser> | null = null;
+  let activeUses = 0;
 
-  return {
+  const singleton: BrowserSingleton = {
     async get(): Promise<Browser> {
       if (browser && browser.isConnected()) {
         return browser;
@@ -40,15 +48,37 @@ export function createBrowserSingleton(
       }
       return pending;
     },
+    async use<T>(fn: (browser: Browser) => Promise<T>): Promise<T> {
+      activeUses += 1;
+      try {
+        return await fn(await singleton.get());
+      } finally {
+        activeUses -= 1;
+        if (activeUses === 0) {
+          await singleton.close();
+        }
+      }
+    },
     async close(): Promise<void> {
       const current = browser;
       browser = null;
       pending = null;
       if (current && current.isConnected()) {
-        await current.close();
+        // A crashed or hung browser must not block the single-job worker:
+        // stop waiting after a bound and let the process carry on.
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          current.close().catch(() => undefined),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, BROWSER_CLOSE_TIMEOUT_MS);
+          })
+        ]);
+        clearTimeout(timer);
       }
     }
   };
+
+  return singleton;
 }
 
 const DEFAULT_VIEWPORT = { width: 1366, height: 768 } as const;
