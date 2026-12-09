@@ -1,5 +1,5 @@
 import type { SearchRunResult, SearchResultItem } from "@dr-stone/database";
-import type { Page } from "playwright";
+import type { Browser, Page } from "playwright";
 
 import { FetchError } from "../../errors.js";
 import { normalizeAvailability, normalizeCurrency, normalizePrice } from "../../normalizers.js";
@@ -21,6 +21,13 @@ interface AmazonPageDiagnostics {
   automatedAccessDetected: boolean;
   titleLooksBlocked: boolean;
   bodyTextSnippet: string | null;
+}
+
+class AmazonUnavailableError extends Error {
+  constructor(readonly statusCode: number) {
+    super(`Amazon answered HTTP ${statusCode}`);
+    this.name = "AmazonUnavailableError";
+  }
 }
 
 export class AmazonSource implements SearchSource {
@@ -58,7 +65,10 @@ export class AmazonSource implements SearchSource {
   }
 
   async search(searchTerm: string): Promise<SearchRunResult> {
-    const browser = await this.browser.get();
+    return this.browser.use((browser) => this.searchWithBrowser(browser, searchTerm));
+  }
+
+  private async searchWithBrowser(browser: Browser, searchTerm: string): Promise<SearchRunResult> {
     const context = await createStealthBrowserContext(browser, this.settings);
     const searchUrl = this.buildSearchUrl(searchTerm);
     let page: Page | null = null;
@@ -68,6 +78,11 @@ export class AmazonSource implements SearchSource {
       page = await context.newPage();
       const response = await page.goto(searchUrl, { waitUntil: "domcontentloaded" });
       responseStatus = response?.status() ?? null;
+      if (responseStatus !== null && responseStatus >= 500) {
+        // Amazon answers throttled requests with a 503 error page that never
+        // renders results; fail now instead of waiting for the selector.
+        throw new AmazonUnavailableError(responseStatus);
+      }
       await page.waitForSelector('[data-component-type="s-search-result"]', {
         timeout: 20_000
       });
@@ -145,9 +160,11 @@ export class AmazonSource implements SearchSource {
       const errorType = error instanceof Error ? error.constructor.name : "UnknownError";
       const originalMessage = error instanceof Error ? error.message : String(error);
       const errorCode =
-        error instanceof Error && error.name === "TimeoutError"
-          ? "amazon_results_timeout"
-          : "amazon_search_failed";
+        error instanceof AmazonUnavailableError
+          ? "amazon_unavailable"
+          : error instanceof Error && error.name === "TimeoutError"
+            ? "amazon_results_timeout"
+            : "amazon_search_failed";
       const details = {
         searchTerm,
         responseStatus: diagnostics.responseStatus,

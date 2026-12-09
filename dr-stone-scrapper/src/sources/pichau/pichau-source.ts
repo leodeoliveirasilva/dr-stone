@@ -1,5 +1,5 @@
 import type { SearchRunResult, SearchResultItem } from "@dr-stone/database";
-import type { BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 
 import {
   buildBrowserLaunchOptions,
@@ -85,7 +85,10 @@ export class PichauSource implements SearchSource {
   }
 
   async search(searchTerm: string): Promise<SearchRunResult> {
-    const browser = await this.browser.get();
+    return this.browser.use((browser) => this.searchWithBrowser(browser, searchTerm));
+  }
+
+  private async searchWithBrowser(browser: Browser, searchTerm: string): Promise<SearchRunResult> {
     const candidateSearchUrls = buildPichauSearchUrls(searchTerm);
     let bestDiagnostics: PichauPageDiagnostics | null = null;
     let lastRouteError: unknown = null;
