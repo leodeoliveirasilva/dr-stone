@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { loadScrapperSettings } from "./env.js";
 import { createLogger } from "./logger.js";
-import { buildAllSourcesCollectionService, buildDatabaseServices } from "./runtime.js";
+import { buildCollectionService, buildDatabaseServices } from "./runtime.js";
 import { CollectionJobScheduler } from "./services/collection-job-scheduler.js";
 import type { LoggerLike } from "./types.js";
 
@@ -108,7 +108,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
 
   const database = await buildDatabaseServices(settings);
-  const collectionService = buildAllSourcesCollectionService(settings, logger, database);
+  const collectionService = buildCollectionService(settings, logger, database);
   const collectionJobScheduler = new CollectionJobScheduler(
     settings,
     database,
